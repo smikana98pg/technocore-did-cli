@@ -1,0 +1,11 @@
+# 秘密鍵とローカル状態は絶対にコミットしない
+*.pem
+*.key
+state.json
+mailbox.txt
+record.md
+.technocore/
+
+__pycache__/
+*.py[cod]
+.DS_Store
