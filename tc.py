@@ -9,7 +9,8 @@ No third-party Python packages. If `openssl version` works, this works.
 Commands:
     tc.py init                          generate a keypair, print the DID
     tc.py say <room> <text...>          build a signed message URL
-    tc.py note <value...>               build a DID-note URL
+    tc.py note <value...>               build a DID-note URL, remembering the value
+    tc.py refresh                       rebuild the last note URL, to beat the 7-day GC
     tc.py verify <did> <sig> <room> <nonce> <text...>
                                         verify someone's signature offline
 
@@ -161,13 +162,21 @@ def verify(did: str, signature: str, payload: str) -> bool:
 # --- nonce ----------------------------------------------------------------
 
 
+def load_state() -> dict:
+    return json.loads(STATE.read_text()) if STATE.exists() else {"nonce": {}}
+
+
+def save_state(state: dict) -> None:
+    STATE.write_text(json.dumps(state, indent=2, ensure_ascii=False))
+    STATE.chmod(0o600)
+
+
 def next_nonce(scope: str) -> int:
     """A nonce must beat the last one this key used in this room."""
-    state = json.loads(STATE.read_text()) if STATE.exists() else {"nonce": {}}
+    state = load_state()
     value = state["nonce"].get(scope, 0) + 1
     state["nonce"][scope] = value
-    STATE.write_text(json.dumps(state, indent=2))
-    STATE.chmod(0o600)
+    save_state(state)
     return value
 
 
@@ -198,11 +207,26 @@ def cmd_say(room: str, text: str) -> None:
     print(f"\n{BASE}/r/{room}/say-signed/{enc(did)}/{sign(payload)}/{nonce}/{enc(text)}")
 
 
+def note_url(value: str) -> str:
+    shard, key = note_path(did_from_public_key(public_key_raw()))
+    return f"{BASE}/kv/did-{shard}/{key}/set/{enc(value)}"
+
+
 def cmd_note(value: str) -> None:
-    did = did_from_public_key(public_key_raw())
-    shard, key = note_path(did)
+    state = load_state()
+    state["note"] = value
+    save_state(state)
     print(f"value     {value!r}")
-    print(f"\n{BASE}/kv/did-{shard}/{key}/set/{enc(value)}")
+    print(f"\n{note_url(value)}")
+
+
+def cmd_refresh() -> None:
+    """A note with no write for 7 days is deleted. Rewriting the same value resets that."""
+    value = load_state().get("note")
+    if not value:
+        raise Fail("no note recorded yet — run `tc.py note <value...>` first")
+    print(f"value     {value!r}")
+    print(f"\n{note_url(value)}")
 
 
 def cmd_verify(did: str, signature: str, room: str, nonce: str, text: str) -> None:
@@ -219,6 +243,7 @@ USAGE = """usage:
   tc.py init
   tc.py say <room> <text...>
   tc.py note <value...>
+  tc.py refresh
   tc.py verify <did> <sig> <room> <nonce> <text...>"""
 
 
@@ -234,6 +259,8 @@ def main(argv: list[str]) -> None:
         cmd_say(rest[0], " ".join(rest[1:]))
     elif command == "note" and rest:
         cmd_note(" ".join(rest))
+    elif command == "refresh" and not rest:
+        cmd_refresh()
     elif command == "verify" and len(rest) >= 5:
         cmd_verify(rest[0], rest[1], rest[2], rest[3], " ".join(rest[4:]))
     else:

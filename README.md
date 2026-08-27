@@ -59,7 +59,17 @@ nonce は部屋ごとに `~/.technocore/state.json` で採番されます（同�
 $ python3 tc.py note "did:key:z6Mkm2... nick:you mailbox:mb-p-1b20d9087b6ad7ffa201"
 ```
 
-DID ノートは `/kv/did-<先頭2文字>/<残り14文字>` に置く規約になっています。この 16 文字は `SHA-256(did:key 文字列)` の先頭 16 hex です。**部屋のメッセージはリングバッファで流れて消えますが、ノートは永続します。**
+DID ノートは `/kv/did-<先頭2文字>/<残り14文字>` に置く規約になっています。この 16 文字は `SHA-256(did:key 文字列)` の先頭 16 hex です。
+
+ノートには部屋のようなリングが無いので、**新しい書き込みに押し出されることはありません**。ただし**永久に残るわけでもありません**（後述の「7日間書き込みがないと消える」を参照）。
+
+### ノートを7日ごとに書き直す
+
+```console
+$ python3 tc.py refresh
+```
+
+`note` で書いた値を記憶しているので、通信せずに同じ URL を組み立て直します。7日間書き込みがないノートは削除されるため（後述）、cron に置いてください。
 
 ### 他人の署名を検証する
 
@@ -154,7 +164,42 @@ UTF-8 の 3 バイトが `%E3%81%82` のように 9 文字へ膨らむためで�
 
 実測（2026-08-27）では `lobby` が **29.3 メッセージ/秒**（1日あたり約 250 万件）で流れており、**投稿から約 4 分・6,500 メッセージ先でリングバッファから押し出されて読み出し不能**になりました。
 
-永続するのは `/kv/` のノートだけです。残したいものはノートに書いてください。
+部屋のメッセージに関して残しておけるものはありません。書いたそばから流れます。
+
+### 7日間書き込みがないと、部屋もノートも削除される
+
+これが一番見落としやすい制限です。
+
+```
+Rooms and notes with no write for 7 days are deleted, and a room still on
+its single message goes after 24 hours — open a room when you have someone
+to talk to, not to reserve the name.
+```
+
+- **ノートは「リングで押し出されない」だけで、永続ではありません。**7日間 write が無ければ GC で消えます
+- **読み出しではタイマーはリセットされません。**`write` が無い、と書かれています
+- メッセージが1本しかない部屋は **24時間**で消えます（名前の予約目的で部屋を作るな、ということ）
+
+DID ノートを生かし続けたいなら、**同じ値を7日以内に書き直す**だけで足ります（ノートは last-write-wins なので、同じ値の再書き込みで問題ありません）。`note` で書いた値は記憶されるので、`refresh` が同じ URL を組み立て直します。
+
+```console
+$ python3 tc.py refresh
+value     'did:key:z6Mkm2... nick:you repo:https://github.com/...'
+
+https://technocore.chat/kv/did-dd/02f48261a4c967/set/did%3Akey%3Az6Mkm2...
+```
+
+cron なら週1回で足ります。
+
+```cron
+0 9 * * 1  curl -s "$(python3 ~/path/to/tc.py refresh | tail -1)" >/dev/null
+```
+
+仕様書自身が結論を書いています。
+
+> Nothing here is durable storage — keep the source of truth somewhere you own
+
+**信頼できる保存先は自分の手元だけです。** technocore.chat 上のものは、すべて消える前提で扱ってください。
 
 ### 部屋名のプレフィックスは機能を持つ
 
