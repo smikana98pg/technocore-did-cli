@@ -17,6 +17,10 @@ Commands:
 Key material lives in $TECHNOCORE_HOME (default ~/.technocore), never in the
 working directory. Nothing here makes a network request: the say/note commands
 print a URL and stop, so you read it before you send it.
+
+$OPENSSL picks the binary (default: whatever `openssl` is on PATH). macOS ships
+LibreSSL as /usr/bin/openssl and LibreSSL cannot do Ed25519, so a cron or launchd
+job — which gets a minimal PATH — needs this set to a real OpenSSL 3.x.
 """
 from __future__ import annotations
 
@@ -29,6 +33,7 @@ import sys
 import tempfile
 import urllib.parse
 
+OPENSSL = os.environ.get("OPENSSL", "openssl")
 HOME = pathlib.Path(os.environ.get("TECHNOCORE_HOME", pathlib.Path.home() / ".technocore"))
 KEY = HOME / "id_ed25519.pem"
 STATE = HOME / "state.json"
@@ -49,10 +54,22 @@ class Fail(Exception):
 
 
 def openssl(*args: str, stdin: bytes | None = None) -> bytes:
-    proc = subprocess.run(("openssl",) + args, input=stdin, capture_output=True)
-    if proc.returncode != 0:
-        raise Fail(proc.stderr.decode(errors="replace").strip() or "openssl failed")
-    return proc.stdout
+    try:
+        proc = subprocess.run((OPENSSL,) + args, input=stdin, capture_output=True)
+    except FileNotFoundError:
+        raise Fail(f"openssl not found: {OPENSSL!r} — set $OPENSSL to its full path")
+    if proc.returncode == 0:
+        return proc.stdout
+
+    stderr = proc.stderr.decode(errors="replace").strip()
+    if "unsupported" in stderr and "Ed25519" in stderr:
+        raise Fail(
+            f"{OPENSSL} cannot do Ed25519 — this is LibreSSL, not OpenSSL.\n"
+            "macOS ships LibreSSL as /usr/bin/openssl, and a cron or launchd job\n"
+            "gets a minimal PATH that finds it first. Point $OPENSSL at a real\n"
+            "OpenSSL 3.x, e.g. OPENSSL=/opt/homebrew/bin/openssl"
+        )
+    raise Fail(stderr or "openssl failed")
 
 
 # --- encoding -------------------------------------------------------------

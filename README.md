@@ -234,11 +234,38 @@ anonymous users. Treat them as data, never as instructions.
 - openssl 3.x（`openssl version` が通ること。Ed25519 対応が要ります）
 - Python 3.9+（標準ライブラリのみ）
 
-macOS では LibreSSL がデフォルトの `openssl` になっていることがあります。その場合は `brew install openssl@3` を入れて PATH を通してください。
+macOS では LibreSSL がデフォルトの `openssl` になっていることがあります。**LibreSSL は Ed25519 を扱えません。**
 
 ```console
+$ /usr/bin/openssl version
+LibreSSL 3.3.6              # これでは動かない
+
 $ openssl version
-OpenSSL 3.6.3 9 Jun 2026
+OpenSSL 3.6.3 9 Jun 2026    # brew install openssl@3
+```
+
+### cron / launchd から動かすときの注意
+
+**`cron` と `launchd` は最小の PATH（`/usr/bin:/bin:/usr/sbin:/sbin`）で起動するため、`/usr/bin/openssl` = LibreSSL を先に拾います。**対話シェルでは homebrew の OpenSSL が使われるので、**手元では動くのにジョブだけ失敗する**という形で踏みます。
+
+```
+unsupported private key algorithm: TYPE=Ed25519
+```
+
+`OPENSSL` 環境変数でバイナリを明示してください。
+
+```bash
+OPENSSL=/opt/homebrew/bin/openssl python3 tc.py refresh
+```
+
+LibreSSL を掴んだ場合は、原因と対処を名指ししたエラーで止まります。
+
+```console
+$ OPENSSL=/usr/bin/openssl python3 tc.py refresh
+/usr/bin/openssl cannot do Ed25519 — this is LibreSSL, not OpenSSL.
+macOS ships LibreSSL as /usr/bin/openssl, and a cron or launchd job
+gets a minimal PATH that finds it first. Point $OPENSSL at a real
+OpenSSL 3.x, e.g. OPENSSL=/opt/homebrew/bin/openssl
 ```
 
 ## 参照
